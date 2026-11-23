@@ -30,20 +30,20 @@ struct PDef {
 
 static constexpr PDef kDefs[kParamCount] = {
     {u"Preset", u"", 0, 2, 0, 2},
-    {u"Mix", u"%", 0, 100, 40, 0},
-    {u"Voices", u"", 1, 23, 7, 22},
-    {u"Spread", u"cents", 0, 100, 25, 0},
-    {u"Drift", u"cents", 0, 150, 40, 0},
-    {u"Drift Rate", u"Hz", 0.1, 6, 1.2, 0},
-    {u"Flange", u"ms", 0, 15, 7, 0},
-    {u"Depth", u"ms", 0, 4, 1, 0},
-    {u"Delay Spread", u"ms", 0, 30, 12, 0},
-    {u"Stereo", u"", 0, 1, 0, 1},
-    {u"Motion", u"", 0, 1, 0, 1},
+    {u"Mix", u"%", 0, 100, 67, 0},
+    {u"Voices", u"", 1, 23, 23, 22},
+    {u"Spread", u"cents", 0, 100, 13, 0},
+    {u"Drift", u"cents", 0, 150, 15, 0},
+    {u"Drift Rate", u"Hz", 0.1, 6, 0.8, 0},
+    {u"Flange", u"ms", 0, 15, 15, 0},
+    {u"Depth", u"ms", 0, 4, 0, 0},
+    {u"Delay Spread", u"ms", 0, 30, 9.5, 0},
+    {u"Stereo", u"", 0, 1, 1, 1},
+    {u"Motion", u"", 0, 1, 1, 1},
 };
 
 static constexpr double kPresets[3][kParamCount] = {
-    {0, 40, 7, 25, 40, 1.2, 7, 1, 12, 0, 0},
+    {0, 67, 23, 13, 15, 0.8, 15, 0, 9.5, 1, 1},
     {1, 25, 3, 14, 12, 0.8, 3, 0, 5, 1, 1},
     {2, 48, 11, 42, 58, 1.7, 8, 2, 22, 0, 0},
 };
@@ -95,6 +95,8 @@ public:
                 auto* p = new StringListParameter(title, i);
                 p->appendString(i == kStereo ? STR16("Wide") : STR16("Legacy"));
                 p->appendString(i == kStereo ? STR16("L-C-R") : STR16("Sustain"));
+                p->getInfo().defaultNormalizedValue = normOf(i, d.def);
+                p->setNormalized(normOf(i, d.def));
                 parameters.addParameter(p);
             }
             else
@@ -255,6 +257,7 @@ public:
         if (!s.readInt32(ver) || !s.readInt32(cnt))
             return kResultFalse;
         loading = true;
+        if (cnt <= kMotion) setParamNormalized(kMotion, 0.0);
         for (int i = 0; i < cnt && i < kParamCount; i++)
         {
             double v;
