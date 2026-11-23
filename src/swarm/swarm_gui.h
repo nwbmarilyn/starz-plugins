@@ -3,7 +3,7 @@
 #include "engine.h"
 
 enum Param {
-    kPreset, kMix, kVoices, kSpread, kDrift, kDriftRate, kFlange, kDepth, kDelay, kStereo, kParamCount
+    kPreset, kMix, kVoices, kSpread, kDrift, kDriftRate, kFlange, kDepth, kDelay, kStereo, kMotion, kParamCount
 };
 
 namespace swarm {
@@ -33,6 +33,7 @@ private:
         knob(kFlange, 511, 343, 25, violet, L"Flange");
         knob(kDepth, 598, 343, 25, violet, L"Depth");
         sel(kStereo, 585, 264, 141, violet, L"Stereo");
+        sel(kMotion, 399, 264, 172, violet, L"Motion");
         knob(kDelay, 685, 343, 25, violet, L"Delay spread");
     }
 
@@ -49,7 +50,7 @@ private:
 
     std::wstring value(int id)
     {
-        if (id == kStereo) return hostp->text(id);
+        if (id == kStereo || id == kMotion) return hostp->text(id);
         double v = C.mn[id] + hostp->getNorm(id) * (C.mx[id] - C.mn[id]);
         wchar_t b[24];
         swprintf(b, 24, std::fabs(v - std::round(v)) < 0.05 ? L"%.0f" : L"%.1f", v);

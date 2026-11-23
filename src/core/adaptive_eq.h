@@ -18,6 +18,7 @@ public:
     {
         const float sr = static_cast<float>(sampleRate);
         analysisInterval = std::max(1, static_cast<int>(std::lround(sr / 200.f)));
+        learningFrames = std::max(1, (int)std::lround(sr * 3.f / analysisInterval));
         powerSpeed = 1.f - std::exp(-1.f / (0.085f * sr));
         engageSpeed = 1.f - std::exp(-analysisInterval / (0.17f * sr));
         releaseSpeed = 1.f - std::exp(-analysisInterval / (0.37f * sr));
@@ -43,6 +44,15 @@ public:
     void set(const AdaptiveEqParams& params)
     {
         amount = std::clamp(params.amount, 0.f, 1.f);
+    }
+
+    unsigned profile() const { return learned; }
+
+    void setProfile(unsigned mask)
+    {
+        learned = mask & 0x3cu;
+        frames = 0;
+        scores.fill(0.f);
     }
 
     float gainDb(int band) const { return bands[band].gainDb; }
@@ -116,6 +126,9 @@ private:
     };
 
     std::array<Band, kBands> bands{};
+    std::array<float, kBands> scores{};
+    unsigned learned = 0;
+    int frames = 0, learningFrames = 600;
     int analysisInterval = 240, samplesLeft = 240;
     float vocalPower = 0.f, beatPower = 0.f, amount = 0.5f;
     float powerSpeed = 0.f, engageSpeed = 0.f, releaseSpeed = 0.f, gainSpeed = 0.f;
@@ -124,13 +137,34 @@ private:
     static float db(float power) { return 10.f * std::log10(std::max(1e-12f, power)); }
     static float unit(float value) { return std::clamp(value, 0.f, 1.f); }
 
+    void learn(float vocal)
+    {
+        if (learned || vocal < -43.f) return;
+        const float body = db(bands[0].vocalPower + bands[1].vocalPower);
+        if (body < vocal - 17.f) return;
+        for (int i = 2; i < kBands; ++i) {
+            const float relative = db(bands[i].vocalPower) - vocal;
+            scores[i] += unit((relative + 23.f) / 15.f) * unit((-relative - 1.f) / 6.f);
+        }
+        if (++frames < learningFrames) return;
+        int best = 2;
+        for (int i = 3; i < kBands; ++i)
+            if (scores[i] > scores[best]) best = i;
+        learned = 1u << best;
+        int second = -1;
+        for (int i = 2; i < kBands; ++i)
+            if (std::abs(i - best) > 1 && (second < 0 || scores[i] > scores[second])) second = i;
+        if (second >= 0 && scores[second] > 0.58f * scores[best]) learned |= 1u << second;
+    }
+
     void update()
     {
         static constexpr std::array<float, kBands> maxCut = {2.f, 3.f, 2.5f, 1.f, 0.f, 0.f};
-        static constexpr std::array<float, kBands> maxLift = {0.f, 0.f, 0.f, 0.f, 1.5f, 0.8f};
+        static constexpr std::array<float, kBands> maxLift = {0.f, 0.f, 1.2f, 1.5f, 1.5f, 1.0f};
         const float vocal = db(vocalPower);
         const float beat = db(beatPower);
-        const float activity = unit((vocal + 58.f) / 22.f) * unit((beat + 58.f) / 22.f);
+        learn(vocal);
+        const float beatActivity = unit((beat + 58.f) / 22.f);
         for (int i = 0; i < kBands; ++i) {
             Band& band = bands[i];
             const Band& prev = bands[std::max(0, i - 1)];
@@ -140,11 +174,10 @@ private:
             const float localVocal = db(0.5f * (prev.vocalPower + next.vocalPower));
             const float prominence = unit((vocalBand - localVocal - 0.8f) / 2.f);
             const float overlap = unit((beatBand - beat + 23.f) / 14.f) * unit((beatBand - vocalBand + 16.f) / 14.f);
-            const float vocalContent = unit((vocalBand - vocal + 28.f) / 18.f);
-            const float space = unit((beat - beatBand - 7.f) / 16.f);
-            const float need = unit((beat - vocal + 2.f) / 14.f);
-            const float targetDb = amount * activity *
-                (maxLift[i] * vocalContent * space * need - maxCut[i] * prominence * overlap);
+            const float space = 1.f - 0.8f * beatActivity * overlap;
+            const float lift = (learned & (1u << i)) ? maxLift[i] * space : 0.f;
+            const float cut = maxCut[i] * prominence * overlap * beatActivity * unit((vocal + 58.f) / 22.f);
+            const float targetDb = amount * (lift - cut);
             const float speed = std::fabs(targetDb) > std::fabs(band.gainDb) ? engageSpeed : releaseSpeed;
             band.gainDb += speed * (targetDb - band.gainDb);
             band.target = std::pow(10.f, band.gainDb / 20.f) - 1.f;

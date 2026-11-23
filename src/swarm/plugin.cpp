@@ -39,12 +39,13 @@ static constexpr PDef kDefs[kParamCount] = {
     {u"Depth", u"ms", 0, 4, 1, 0},
     {u"Delay Spread", u"ms", 0, 30, 12, 0},
     {u"Stereo", u"", 0, 1, 0, 1},
+    {u"Motion", u"", 0, 1, 0, 1},
 };
 
 static constexpr double kPresets[3][kParamCount] = {
-    {0, 40, 7, 25, 40, 1.2, 7, 1, 12, 0},
-    {1, 25, 3, 14, 16, 0.8, 3, 0.5, 5, 1},
-    {2, 48, 11, 42, 58, 1.7, 8, 2, 22, 0},
+    {0, 40, 7, 25, 40, 1.2, 7, 1, 12, 0, 0},
+    {1, 25, 3, 14, 12, 0.8, 3, 0, 5, 1, 1},
+    {2, 48, 11, 42, 58, 1.7, 8, 2, 22, 0, 0},
 };
 
 static double plainOf(int id, double norm) { return kDefs[id].mn + norm * (kDefs[id].mx - kDefs[id].mn); }
@@ -89,11 +90,11 @@ public:
                     p->appendString(k == 0 ? STR16("Mr Kitty") : k == 1 ? STR16("Soft Doubles") : STR16("Wide Bloom"));
                 parameters.addParameter(p);
             }
-            else if (i == kStereo)
+            else if (i == kStereo || i == kMotion)
             {
                 auto* p = new StringListParameter(title, i);
-                p->appendString(STR16("Wide"));
-                p->appendString(STR16("L-C-R"));
+                p->appendString(i == kStereo ? STR16("Wide") : STR16("Legacy"));
+                p->appendString(i == kStereo ? STR16("L-C-R") : STR16("Sustain"));
                 parameters.addParameter(p);
             }
             else
@@ -305,6 +306,7 @@ private:
         ark::Params p;
         p.tune = false;
         p.copiesOnly = true;
+        p.sustainMotion = pl(kMotion) > 0.5;
         p.voices = 1 + (int)std::lround(pl(kVoices));
         p.spreadCents = (float)pl(kSpread);
         p.driftCents = (float)pl(kDrift);

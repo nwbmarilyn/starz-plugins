@@ -11,18 +11,19 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 
 static const FUID kPluginUID(0x4A8F1C52, 0x7B3E4D90, 0x9A21C6E5, 0x03D7B8F5);
-static constexpr double kMin[] = {0}, kMax[] = {100}, kDefault[] = {50};
-static constexpr int kSteps[] = {0};
+static constexpr double kMin[] = {0, 0}, kMax[] = {100, 1}, kDefault[] = {50, 0};
+static constexpr int kSteps[] = {0, 1};
 
 struct FitHost : Host {
     virtual float gain(int band) const = 0;
     virtual bool hasBeat() const = 0;
+    virtual unsigned profile() const = 0;
 };
 
 class FitView : public ui::BaseView {
 public:
     explicit FitView(FitHost* host)
-        : BaseView(host, Cfg{570, 334, L"StarzFitView", L"Starz", L"Fit EQ", 1, kMin, kMax, kDefault, kSteps, nullptr, 0}),
+        : BaseView(host, Cfg{570, 334, L"StarzFitView", L"Starz", L"Fit EQ", 2, kMin, kMax, kDefault, kSteps, nullptr, 0}),
           fit(host)
     {
     }
@@ -37,6 +38,7 @@ private:
     {
         ctl.clear();
         knob(0, 284, 252, 32, mint, L"Amount");
+        sel(1, 450, 246, 96, mint, L"Reset");
     }
 
     const wchar_t* unitOf(int) override { return L"%"; }
@@ -49,7 +51,8 @@ private:
         ui::text(g, L"STARZ", 26, 19, 10, mint, true, 0, 2.2f);
         ui::text(g, L"Fit EQ", 24, 43, 29, white, true, 0);
         const bool active = fit->hasBeat();
-        ui::text(g, active ? L"Beat detected" : L"Waiting for beat sidechain", 542, 40, 13, active ? mint : muted, false, 2);
+        ui::text(g, fit->profile() ? L"Profile locked" : L"Listening to vocal", 24, 62, 10, muted, false, 0);
+        ui::text(g, active ? L"Beat detected" : L"Beat optional", 542, 40, 13, active ? mint : muted, false, 2);
     }
 
     void paintBody(ui::Graphics& g) override
@@ -66,13 +69,19 @@ private:
             float height = std::fabs(db) * 15.f;
             SolidBrush meter(db >= 0 ? mint : Color(255, 185, 154, 251));
             g.FillRectangle(&meter, x - 9.f, db >= 0 ? 124.f - height : 124.f, 18.f, std::max(1.f, height));
-            ui::text(g, labels[band], x, 185, 11, muted);
+            ui::text(g, labels[band], x, 185, 11, fit->profile() & (1u << band) ? mint : muted);
         }
     }
 
     void paintControl(ui::Graphics& g, const ui::Ctl& c, bool highlight) override
     {
         using namespace ui;
+        if (c.id == 1) {
+            SolidBrush bg(highlight ? Color(255, 55, 65, 84) : Color(255, 36, 45, 62));
+            fillRR(g, bg, c.x, c.y, c.w, c.h, 4);
+            ui::text(g, c.label, c.x + c.w / 2, c.y + c.h / 2, 12, white);
+            return;
+        }
         float n = hostp->getNorm(0);
         float x = c.x - c.r, y = c.y - c.r, d = c.r * 2.f;
         Pen track(Color(255, 61, 68, 84), 3.f);
@@ -179,9 +188,12 @@ public:
             found = (beatL && std::fabs(beatL[i]) > 0.001f) || (beatR && std::fabs(beatR[i]) > 0.001f);
         beatHold = found ? (int)processSetup.sampleRate : std::max(0, beatHold - data.numSamples);
         beatDetected.store(beatHold > 0, std::memory_order_relaxed);
+        const int requested = profileRequest.exchange(-1);
+        if (requested >= 0) eq.setProfile((unsigned)requested);
         eq.set({amount.load(std::memory_order_relaxed)});
         eq.process(vocalBuffers[0], vocal.numChannels > 1 ? vocalBuffers[1] : nullptr, beatL, beatR,
                    outBuffers[0], out.numChannels > 1 ? outBuffers[1] : nullptr, data.numSamples);
+        learnedProfile.store(eq.profile());
         out.silenceFlags = 0;
         for (int i = 0; i < ark::AdaptiveEq::kBands; ++i) gains[i].store(eq.gainDb(i), std::memory_order_relaxed);
         return kResultOk;
@@ -191,7 +203,7 @@ public:
     {
         if (!state) return kResultFalse;
         IBStreamer stream(state, kLittleEndian);
-        return stream.writeInt32(1) && stream.writeDouble(amount.load()) ? kResultOk : kResultFalse;
+        return stream.writeInt32(2) && stream.writeDouble(amount.load()) && stream.writeInt32((int32)profile()) ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API setState(IBStream* state) SMTG_OVERRIDE
@@ -200,18 +212,30 @@ public:
         IBStreamer stream(state, kLittleEndian);
         int32 version;
         double value;
-        if (!stream.readInt32(version) || version != 1 || !stream.readDouble(value) || !std::isfinite(value))
+        int32 mask = 0;
+        if (!stream.readInt32(version) || (version != 1 && version != 2) || !stream.readDouble(value)
+            || !std::isfinite(value) || (version == 2 && !stream.readInt32(mask)))
             return kResultFalse;
+        profileRequest.store(mask & 0x3c);
         return setParamNormalized(0, std::clamp(value, 0.0, 1.0));
     }
 
-    float getNorm(int) override { return amount.load(); }
+    float getNorm(int id) override { return id == 0 ? amount.load() : 0.f; }
+    unsigned profile() const override
+    {
+        const int requested = profileRequest.load();
+        return requested >= 0 ? (unsigned)requested : learnedProfile.load();
+    }
     float gain(int band) const override { return gains[band].load(std::memory_order_relaxed); }
     bool hasBeat() const override { return beatDetected.load(std::memory_order_relaxed); }
     std::wstring text(int) override { return std::to_wstring((int)std::lround(100.f * amount.load())); }
 
-    void edit(int, double value, int phase) override
+    void edit(int id, double value, int phase) override
     {
+        if (id == 1) {
+            if (phase == 1) profileRequest.store(0);
+            return;
+        }
         if (phase == 1) setParamNormalized(0, value);
         if (!componentHandler) return;
         if (phase == 0) componentHandler->beginEdit(0);
@@ -220,6 +244,8 @@ public:
     }
 
 private:
+    std::atomic<unsigned> learnedProfile{0};
+    std::atomic<int> profileRequest{-1};
     AudioBus* sidechain = nullptr;
     ark::AdaptiveEq eq;
     std::atomic<float> amount{0.5f};

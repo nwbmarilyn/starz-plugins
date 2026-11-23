@@ -32,6 +32,7 @@ struct Params {
     bool tune = true;
     bool preSnap = true;
     bool copiesOnly = false;
+    bool sustainMotion = false;
     int voices = 8;
     float spreadCents = 25.f;
     float driftCents = 40.f;
@@ -169,6 +170,8 @@ public:
             wetS = P.wet;
             holdN = 0;
             lastF0 = 0.f;
+            steadySamples = 0;
+            motion = 0.f;
             std::fill(std::begin(rawHist), std::end(rawHist), 0.f);
             for (auto& v : vc) {
                 v.pgl = v.pgr = 0.f;
@@ -303,7 +306,7 @@ private:
                 if (!v.active && gl < 1e-5f && gr < 1e-5f && v.pgl < 1e-5f && v.pgr < 1e-5f) continue;
                 finalizeSample(v, o);
                 float flBase = vi == 0 ? 0.f : P.flangeMs * v.flU1 + P.delaySpreadMs * v.flU2;
-                float d = flBase + P.flangeDepthMs * swS * 0.5f * (1.0f + (float)std::sin(twoPi * v.flRate * (double)o / sr + v.flPhase));
+                float d = flBase + P.flangeDepthMs * (P.sustainMotion ? motion : 1.f) * swS * 0.5f * (1.0f + (float)std::sin(twoPi * v.flRate * (double)o / sr + v.flPhase));
                 float ds = d * 0.001f * (float)sr;
                 int di = (int)ds;
                 float fr = ds - di;
@@ -369,7 +372,8 @@ private:
     bool allowed[12];
     float swS = 1.f;
     float wetS = 0.f;
-    int holdN = 0;
+    int holdN = 0, steadySamples = 0;
+    float motion = 0.f;
 
     void applyLatency() { L = (int)std::ceil((double)P.latK * sr / std::max(40.f, P.minF0)) + 64; }
 
@@ -524,6 +528,12 @@ private:
         dt.f0 = m;
         dets[nDet % kDetRing] = dt;
         nDet++;
+        if (P.sustainMotion) {
+            const bool steady = m > 0.f && lastF0 > 0.f && std::fabs(std::log2(m / lastF0)) < 0.035f;
+            steadySamples = steady ? std::min(steadySamples + kHop, (int)sr) : 0;
+            const float target = std::clamp((steadySamples / (float)sr - 0.18f) / 0.20f, 0.f, 1.f);
+            motion += (target - motion) * (1.f - std::exp(-kHop / (0.060f * (float)sr)));
+        }
         lastF0 = m;
     }
 
@@ -649,14 +659,25 @@ private:
             }
             double midi = 69.0 + 12.0 * std::log2((double)f / 440.0) - offCents / 100.0;
             float dr = 0.f;
-            if (P.driftCents > 0.f && swS > 0.f) {
+            if (P.sustainMotion && vi > 0) {
+                const int pair = (vi - 1) / 2;
+                const float sign = vi % 2 == 1 ? -1.f : 1.f;
+                const double phase = 6.283185307 * P.driftHz * v.ts / sr + pair * 1.7;
+                dr = sign * std::min(24.f, P.driftCents) * motion * swS * (float)std::sin(phase);
+                if (P.voices % 2 == 0 && vi == P.voices - 1) dr = 0.f;
+            } else if (P.driftCents > 0.f && swS > 0.f) {
                 double dtv = Tg / sr;
                 double a = std::exp(-6.2831853 * P.driftHz * v.driftHzScale * dtv);
                 v.driftState = (float)(a * v.driftState + (1.0 - a) * v.rng.gauss());
                 float nrm = (float)std::sqrt((1.0 + a) / std::max(1e-6, 1.0 - a));
                 dr = v.driftState * nrm * P.driftCents * swS * v.driftScale;
             }
-            double dt0 = (double)v.det * P.spreadCents * swS;
+            double detune = v.det;
+            if (P.sustainMotion && vi > 0) {
+                detune = (vi % 2 == 1 ? -1.0 : 1.0) * (0.55 + 0.11 * ((vi - 1) / 2 % 5));
+                if (P.voices % 2 == 0 && vi == P.voices - 1) detune = 0.0;
+            }
+            double dt0 = detune * P.spreadCents * swS;
             double c;
             if (!P.tune) {
                 c = dt0 + dr;
