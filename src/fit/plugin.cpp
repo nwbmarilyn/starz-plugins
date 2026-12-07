@@ -46,7 +46,7 @@ private:
     void paintFrame(ui::Graphics& g) override
     {
         using namespace ui;
-        LinearGradientBrush bg(Point(0, 0), Point(570, 334), Color(255, 26, 23, 45), Color(255, 14, 23, 31));
+        LinearGradientBrush bg(Gdiplus::Point(0, 0), Gdiplus::Point(570, 334), Color(255, 26, 23, 45), Color(255, 14, 23, 31));
         g.FillRectangle(&bg, 0, 0, kW, kH);
         ui::text(g, L"STARZ", 26, 19, 10, mint, true, 0, 2.2f);
         ui::text(g, L"Fit EQ", 24, 43, 29, white, true, 0);

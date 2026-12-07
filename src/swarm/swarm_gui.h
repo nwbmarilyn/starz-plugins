@@ -67,7 +67,7 @@ private:
 
     void paintFrame(Graphics& g) override
     {
-        LinearGradientBrush bg(Point(0, 0), Point(760, 458), Color(255, 26, 22, 42), Color(255, 15, 15, 25));
+        LinearGradientBrush bg(Gdiplus::Point(0, 0), Gdiplus::Point(760, 458), Color(255, 26, 22, 42), Color(255, 15, 15, 25));
         g.FillRectangle(&bg, 0, 0, kW, kH);
         text(g, L"STARZ", 29, 20, 10, mint, true, 0, 2.2f);
         text(g, L"Swarm", 27, 46, 31, white, true, 0);
@@ -81,7 +81,7 @@ private:
     void paintBody(Graphics& g) override
     {
         card(g, 24, 73, 712, 175, Color(255, 26, 23, 42));
-        LinearGradientBrush glow(Point(25, 74), Point(735, 247), Color(255, 38, 29, 64), Color(255, 24, 28, 47));
+        LinearGradientBrush glow(Gdiplus::Point(25, 74), Gdiplus::Point(735, 247), Color(255, 38, 29, 64), Color(255, 24, 28, 47));
         g.FillRectangle(&glow, 25, 74, 710, 173);
         const float cx = 380.f;
         const float cy = 156.f;
